@@ -476,71 +476,72 @@
             </button>
           </div>
 
-          <!-- Horizontal Layout: Fixed Current Tile + Controlled Side-by-side Drawers -->
-          <div class="p-4 flex gap-4 overflow-x-auto custom-scrollbar items-stretch">
-            <!-- Fixed Tile: Current Conditions -->
-            <div class="flex-shrink-0 w-64 bg-slate-800/50 rounded-xl border border-slate-700/50 p-4 flex flex-col justify-between">
-              <div class="flex items-start justify-between">
-                <div>
-                  <span class="text-[10px] uppercase font-bold tracking-wider text-brand-400">Current</span>
-                  <div id="current-temp-${loc.id}" class="text-3xl font-extrabold text-white mt-1">--°</div>
-                  <div id="current-feels-${loc.id}" class="text-xs text-slate-400">Feels --°</div>
+          <!-- Vertically Stacked Full-Width Horizontal Strips -->
+          <div class="p-4 flex flex-col gap-3">
+            
+            <!-- Strip 1: Current Conditions (Full-Width Horizontal Strip) -->
+            <div class="w-full bg-slate-800/50 rounded-xl border border-slate-700/50 p-4 flex flex-wrap items-center justify-between gap-6">
+              <div class="flex items-center gap-4">
+                <div id="current-icon-${loc.id}" class="p-3 rounded-xl bg-slate-800 text-amber-400">
+                  <i data-lucide="cloud" class="w-7 h-7"></i>
                 </div>
-                <div id="current-icon-${loc.id}" class="p-2 rounded-xl bg-slate-800 text-amber-400">
-                  <i data-lucide="cloud" class="w-6 h-6"></i>
+                <div>
+                  <span class="text-[10px] uppercase font-bold tracking-wider text-brand-400 block">Current Conditions</span>
+                  <div class="flex items-baseline gap-2.5 mt-0.5">
+                    <span id="current-temp-${loc.id}" class="text-3xl font-extrabold text-white">--°</span>
+                    <span id="current-desc-${loc.id}" class="text-sm font-semibold text-slate-200">Fetching weather...</span>
+                    <span id="current-feels-${loc.id}" class="text-xs text-slate-400">Feels --°</span>
+                  </div>
                 </div>
               </div>
 
-              <div id="current-desc-${loc.id}" class="text-xs font-semibold text-slate-300 my-2">
-                Fetching weather...
-              </div>
-
-              <div class="grid grid-cols-2 gap-2 pt-2 border-t border-slate-700/40 text-[11px]">
+              <div class="flex flex-wrap items-center gap-6 sm:gap-8 text-xs">
                 <div>
-                  <span class="text-slate-500 block">Wind</span>
-                  <span id="wind-${loc.id}" class="font-medium text-slate-200">--</span>
+                  <span class="text-slate-500 block text-[11px]">Wind</span>
+                  <span id="wind-${loc.id}" class="font-semibold text-slate-200">--</span>
                 </div>
                 <div>
-                  <span class="text-slate-500 block">Humidity</span>
-                  <span id="humidity-${loc.id}" class="font-medium text-slate-200">--</span>
+                  <span class="text-slate-500 block text-[11px]">Humidity</span>
+                  <span id="humidity-${loc.id}" class="font-semibold text-slate-200">--</span>
                 </div>
                 <div>
-                  <span class="text-slate-500 block">Precip</span>
-                  <span id="precip-${loc.id}" class="font-medium text-slate-200">--</span>
+                  <span class="text-slate-500 block text-[11px]">Precip</span>
+                  <span id="precip-${loc.id}" class="font-semibold text-slate-200">--</span>
                 </div>
                 <div>
-                  <span class="text-slate-500 block">Pressure</span>
-                  <span id="pressure-${loc.id}" class="font-medium text-slate-200">--</span>
+                  <span class="text-slate-500 block text-[11px]">Pressure</span>
+                  <span id="pressure-${loc.id}" class="font-semibold text-slate-200">--</span>
                 </div>
               </div>
             </div>
 
-            <!-- Drawer 1: Hourly -->
-            <div id="drawer-hourly-${loc.id}" class="${state.globalDrawers.hourly ? 'flex' : 'hidden'} flex-shrink-0 flex-col bg-slate-800/30 rounded-xl border border-slate-700/40 p-3 w-[340px] sm:w-[440px] md:w-[500px]">
-              <div class="flex items-center justify-between mb-2">
+            <!-- Strip 2: Hourly Forecast (Full-Width Horizontal Strip) -->
+            <div id="drawer-hourly-${loc.id}" class="${state.globalDrawers.hourly ? 'flex' : 'hidden'} w-full flex-col bg-slate-800/30 rounded-xl border border-slate-700/40 p-3">
+              <div class="flex items-center justify-between mb-2 px-1">
                 <span class="text-[10px] uppercase font-bold tracking-wider text-sky-400">Hourly Forecast (24h)</span>
-                <span class="text-[10px] text-slate-500">Scroll →</span>
+                <span class="text-[10px] text-slate-500">Scroll left/right →</span>
               </div>
-              <div id="hourly-list-${loc.id}" class="flex gap-2 overflow-x-auto custom-scrollbar pb-2 h-full items-stretch"></div>
+              <div id="hourly-list-${loc.id}" class="flex gap-2.5 overflow-x-auto custom-scrollbar pb-2 w-full"></div>
             </div>
 
-            <!-- Drawer 2: 10-Day Forecast -->
-            <div id="drawer-daily-${loc.id}" class="${state.globalDrawers.daily ? 'flex' : 'hidden'} flex-shrink-0 flex-col bg-slate-800/30 rounded-xl border border-slate-700/40 p-3 w-[340px] sm:w-[480px] md:w-[560px]">
-              <div class="flex items-center justify-between mb-2">
+            <!-- Strip 3: 10-Day Forecast (Full-Width Horizontal Strip) -->
+            <div id="drawer-daily-${loc.id}" class="${state.globalDrawers.daily ? 'flex' : 'hidden'} w-full flex-col bg-slate-800/30 rounded-xl border border-slate-700/40 p-3">
+              <div class="flex items-center justify-between mb-2 px-1">
                 <span class="text-[10px] uppercase font-bold tracking-wider text-amber-400">10-Day Daily Forecast</span>
-                <span class="text-[10px] text-slate-500">Scroll →</span>
+                <span class="text-[10px] text-slate-500">Scroll left/right →</span>
               </div>
-              <div id="daily-list-${loc.id}" class="flex gap-2 overflow-x-auto custom-scrollbar pb-2 h-full items-stretch"></div>
+              <div id="daily-list-${loc.id}" class="flex gap-2.5 overflow-x-auto custom-scrollbar pb-2 w-full"></div>
             </div>
 
-            <!-- Drawer 3: Past 7 Days History -->
-            <div id="drawer-history-${loc.id}" class="${state.globalDrawers.history ? 'flex' : 'hidden'} flex-shrink-0 flex-col bg-slate-800/30 rounded-xl border border-slate-700/40 p-3 w-[320px] sm:w-[420px] md:w-[480px]">
-              <div class="flex items-center justify-between mb-2">
+            <!-- Strip 4: Past 7 Days History (Full-Width Horizontal Strip) -->
+            <div id="drawer-history-${loc.id}" class="${state.globalDrawers.history ? 'flex' : 'hidden'} w-full flex-col bg-slate-800/30 rounded-xl border border-slate-700/40 p-3">
+              <div class="flex items-center justify-between mb-2 px-1">
                 <span class="text-[10px] uppercase font-bold tracking-wider text-purple-400">Past 7 Days History</span>
-                <span class="text-[10px] text-slate-500">Scroll →</span>
+                <span class="text-[10px] text-slate-500">Scroll left/right →</span>
               </div>
-              <div id="history-list-${loc.id}" class="flex gap-2 overflow-x-auto custom-scrollbar pb-2 h-full items-stretch"></div>
+              <div id="history-list-${loc.id}" class="flex gap-2.5 overflow-x-auto custom-scrollbar pb-2 w-full"></div>
             </div>
+
           </div>
         `;
 
