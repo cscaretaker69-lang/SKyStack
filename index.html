@@ -516,21 +516,30 @@
             </div>
 
             <!-- Drawer 1: Hourly -->
-            <div id="drawer-hourly-${loc.id}" class="${state.globalDrawers.hourly ? 'flex' : 'hidden'} flex-shrink-0 flex-col bg-slate-800/30 rounded-xl border border-slate-700/40 p-3 w-[460px]">
-              <span class="text-[10px] uppercase font-bold tracking-wider text-sky-400 mb-2">Hourly Forecast (Next 24 Hours)</span>
-              <div id="hourly-list-${loc.id}" class="flex gap-2 overflow-x-auto no-scrollbar h-full items-center"></div>
+            <div id="drawer-hourly-${loc.id}" class="${state.globalDrawers.hourly ? 'flex' : 'hidden'} flex-shrink-0 flex-col bg-slate-800/30 rounded-xl border border-slate-700/40 p-3 w-[340px] sm:w-[440px] md:w-[500px]">
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-[10px] uppercase font-bold tracking-wider text-sky-400">Hourly Forecast (24h)</span>
+                <span class="text-[10px] text-slate-500">Scroll →</span>
+              </div>
+              <div id="hourly-list-${loc.id}" class="flex gap-2 overflow-x-auto custom-scrollbar pb-2 h-full items-stretch"></div>
             </div>
 
             <!-- Drawer 2: 10-Day Forecast -->
-            <div id="drawer-daily-${loc.id}" class="${state.globalDrawers.daily ? 'flex' : 'hidden'} flex-shrink-0 flex-col bg-slate-800/30 rounded-xl border border-slate-700/40 p-3 w-[520px]">
-              <span class="text-[10px] uppercase font-bold tracking-wider text-amber-400 mb-2">10-Day Daily Forecast</span>
-              <div id="daily-list-${loc.id}" class="flex gap-2 overflow-x-auto no-scrollbar h-full items-center"></div>
+            <div id="drawer-daily-${loc.id}" class="${state.globalDrawers.daily ? 'flex' : 'hidden'} flex-shrink-0 flex-col bg-slate-800/30 rounded-xl border border-slate-700/40 p-3 w-[340px] sm:w-[480px] md:w-[560px]">
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-[10px] uppercase font-bold tracking-wider text-amber-400">10-Day Daily Forecast</span>
+                <span class="text-[10px] text-slate-500">Scroll →</span>
+              </div>
+              <div id="daily-list-${loc.id}" class="flex gap-2 overflow-x-auto custom-scrollbar pb-2 h-full items-stretch"></div>
             </div>
 
             <!-- Drawer 3: Past 7 Days History -->
-            <div id="drawer-history-${loc.id}" class="${state.globalDrawers.history ? 'flex' : 'hidden'} flex-shrink-0 flex-col bg-slate-800/30 rounded-xl border border-slate-700/40 p-3 w-[420px]">
-              <span class="text-[10px] uppercase font-bold tracking-wider text-purple-400 mb-2">Past 7 Days History</span>
-              <div id="history-list-${loc.id}" class="flex gap-2 overflow-x-auto no-scrollbar h-full items-center"></div>
+            <div id="drawer-history-${loc.id}" class="${state.globalDrawers.history ? 'flex' : 'hidden'} flex-shrink-0 flex-col bg-slate-800/30 rounded-xl border border-slate-700/40 p-3 w-[320px] sm:w-[420px] md:w-[480px]">
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-[10px] uppercase font-bold tracking-wider text-purple-400">Past 7 Days History</span>
+                <span class="text-[10px] text-slate-500">Scroll →</span>
+              </div>
+              <div id="history-list-${loc.id}" class="flex gap-2 overflow-x-auto custom-scrollbar pb-2 h-full items-stretch"></div>
             </div>
           </div>
         `;
@@ -671,7 +680,7 @@
         const meta = getWeatherMeta(codes[i]);
 
         const item = document.createElement('div');
-        item.className = 'flex flex-col items-center justify-between p-2.5 bg-slate-800/40 hover:bg-slate-800/80 rounded-xl border border-slate-700/40 min-w-[72px] text-center transition-all';
+        item.className = 'flex-shrink-0 flex flex-col items-center justify-between p-2.5 bg-slate-800/40 hover:bg-slate-800/80 rounded-xl border border-slate-700/40 w-[72px] text-center transition-all';
         item.innerHTML = `
           <span class="text-[11px] font-medium text-slate-400">${hourLabel}</span>
           <div class="my-1.5 ${meta.color}" title="${meta.desc}">
@@ -715,7 +724,7 @@
         const widthPercent = Math.max(10, Math.min(100, ((dayMax - dayMin) / tempRange) * 100));
 
         const item = document.createElement('div');
-        item.className = 'flex flex-col items-center justify-between p-3 bg-slate-800/40 hover:bg-slate-800/80 rounded-xl border border-slate-700/40 min-w-[110px] text-center transition-all';
+        item.className = 'flex-shrink-0 flex flex-col items-center justify-between p-3 bg-slate-800/40 hover:bg-slate-800/80 rounded-xl border border-slate-700/40 w-[108px] text-center transition-all';
         item.innerHTML = `
           <div class="flex flex-col">
             <span class="text-xs font-semibold text-slate-200">${dayName}</span>
@@ -764,7 +773,7 @@
         const meta = getWeatherMeta(daily.weather_code[i]);
 
         const item = document.createElement('div');
-        item.className = 'flex flex-col items-center justify-between p-3 bg-slate-800/30 rounded-xl border border-slate-700/30 min-w-[100px] text-center';
+        item.className = 'flex-shrink-0 flex flex-col items-center justify-between p-3 bg-slate-800/30 rounded-xl border border-slate-700/30 w-[104px] text-center';
         item.innerHTML = `
           <span class="text-[11px] font-medium text-slate-400">${dateFormatted}</span>
 
