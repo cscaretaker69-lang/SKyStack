@@ -50,9 +50,26 @@
     .custom-scrollbar::-webkit-scrollbar-thumb:hover {
       background: rgba(255, 255, 255, 0.4);
     }
+    /* Prevent text selection during drag/scroll while allowing input typing */
+    .no-select {
+      -webkit-user-select: none;
+      -moz-user-select: none;
+      -ms-user-select: none;
+      user-select: none;
+    }
+    /* Intentional click bounce animation */
+    @keyframes cellBounce {
+      0% { transform: scale(1); }
+      35% { transform: scale(0.93); }
+      70% { transform: scale(1.04); }
+      100% { transform: scale(1); }
+    }
+    .animate-cell-bounce {
+      animation: cellBounce 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
   </style>
 </head>
-<body class="bg-brand-950 text-slate-100 min-h-screen font-sans flex flex-col antialiased selection:bg-brand-500 selection:text-white">
+<body class="bg-brand-950 text-slate-100 min-h-screen font-sans flex flex-col antialiased selection:bg-brand-500 selection:text-white no-select">
 
   <!-- Header Navigation -->
   <header class="sticky top-0 z-50 bg-brand-900/90 backdrop-blur-md border-b border-slate-800 shadow-xl">
@@ -118,16 +135,13 @@
   </header>
 
   <!-- Main Content Stack -->
-  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+  <main id="main-content" class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
     
-    <!-- Info Banner -->
-    <div class="bg-slate-900/50 border border-slate-800/80 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400">
+    <!-- Info Banner (Auto-hides after 10 seconds) -->
+    <div id="info-banner" class="bg-slate-900/50 border border-slate-800/80 rounded-2xl p-4 mb-6 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400 transition-all duration-700 ease-in-out overflow-hidden">
       <div class="flex items-center gap-2">
         <i data-lucide="sliders" class="w-4 h-4 text-brand-500 flex-shrink-0"></i>
         <span>Use the global view toolbar in the top header to expand or collapse Hourly, 10-Day, and History views across all stacked locations for easy side-by-side comparison.</span>
-      </div>
-      <div class="text-slate-500">
-        Powered by <a href="https://open-meteo.com/" target="_blank" class="underline hover:text-slate-300">Open-Meteo API</a>
       </div>
     </div>
 
@@ -148,654 +162,806 @@
   </main>
 
   <!-- Footer -->
-  <footer class="border-t border-slate-800/60 py-4 text-center text-xs text-slate-500 mt-auto">
+  <footer class="border-t border-slate-800/60 py-4 text-center text-xs text-slate-500 mt-auto pb-10 sm:pb-4">
     SkyStack Weather &copy; 2026 — Multi-Location Side-by-Side Weather Comparison
   </footer>
 
+  <!-- Sticky Lower-Left Ghost Footer -->
+  <div class="fixed bottom-3 left-3 z-40 px-3 py-1.5 rounded-xl bg-slate-950/50 hover:bg-slate-900/85 backdrop-blur-md border border-slate-800/50 text-[11px] text-slate-500/80 hover:text-slate-300 transition-all shadow-lg">
+    Powered by <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer" class="underline decoration-slate-600 hover:decoration-brand-400 hover:text-brand-400 transition-colors">Open-Meteo API</a>
+  </div>
+
   <!-- Application Logic JavaScript -->
   <script>
-    const STORAGE_KEY_LOCATIONS = 'skystack_saved_locations_v2';
-    const STORAGE_KEY_GLOBAL_DRAWERS = 'skystack_global_drawers_v2';
-    const STORAGE_KEY_UNIT = 'skystack_unit_v2';
+    // =========================================================================
+    // STATE MANAGEMENT & PERSISTENCE
+    // =========================================================================
+    const STORAGE_KEY = 'skystack_weather_v3';
 
     const DEFAULT_LOCATIONS = [
-      { id: 'lilliwaup-wa-default', name: 'Lilliwaup, Washington', lat: 47.4682, lon: -123.1166 }
+      {
+        id: 'lilliwaup-wa',
+        name: 'Lilliwaup',
+        region: 'Washington, United States',
+        lat: 47.4687,
+        lon: -123.1129
+      }
     ];
 
-    // Load state safely from localStorage
-    function loadSavedLocations() {
+    let appState = loadState();
+    let weatherCache = {}; // { [locationId]: { forecast, history, loading, error } }
+    let searchTimeout = null;
+
+    function loadState() {
       try {
-        const saved = localStorage.getItem(STORAGE_KEY_LOCATIONS);
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          return {
+            locations: Array.isArray(parsed.locations) ? parsed.locations : DEFAULT_LOCATIONS,
+            unit: parsed.unit === 'C' ? 'C' : 'F',
+            drawers: {
+              hourly: parsed.drawers?.hourly ?? true,
+              daily: parsed.drawers?.daily ?? true,
+              history: parsed.drawers?.history ?? false
+            }
+          };
         }
       } catch (e) {
-        console.error('Failed to parse saved locations:', e);
+        console.warn('Failed to load state from localStorage:', e);
       }
-      return DEFAULT_LOCATIONS;
-    }
-
-    function loadSavedDrawers() {
-      try {
-        const saved = localStorage.getItem(STORAGE_KEY_GLOBAL_DRAWERS);
-        if (saved) {
-          return JSON.parse(saved);
+      return {
+        locations: DEFAULT_LOCATIONS,
+        unit: 'F',
+        drawers: {
+          hourly: true,
+          daily: true,
+          history: false
         }
-      } catch (e) {
-        console.error('Failed to parse saved drawers:', e);
-      }
-      return { hourly: true, daily: false, history: false };
+      };
     }
 
-    let state = {
-      unit: localStorage.getItem(STORAGE_KEY_UNIT) || 'fahrenheit',
-      locations: loadSavedLocations(),
-      globalDrawers: loadSavedDrawers(),
-      weatherData: {} // Cache for API data (raw Celsius/kmh)
-    };
-
-    // WMO Weather Code Mappings
-    const WMO_CODES = {
-      0: { desc: 'Clear Sky', icon: 'sun', color: 'text-amber-400' },
-      1: { desc: 'Mainly Clear', icon: 'sun-medium', color: 'text-amber-300' },
-      2: { desc: 'Partly Cloudy', icon: 'cloud-sun', color: 'text-sky-300' },
-      3: { desc: 'Overcast', icon: 'cloud', color: 'text-slate-300' },
-      45: { desc: 'Foggy', icon: 'cloud-fog', color: 'text-slate-400' },
-      48: { desc: 'Depositing Rime Fog', icon: 'cloud-fog', color: 'text-slate-400' },
-      51: { desc: 'Light Drizzle', icon: 'cloud-drizzle', color: 'text-blue-300' },
-      53: { desc: 'Moderate Drizzle', icon: 'cloud-drizzle', color: 'text-blue-400' },
-      55: { desc: 'Dense Drizzle', icon: 'cloud-rain', color: 'text-blue-500' },
-      61: { desc: 'Slight Rain', icon: 'cloud-rain', color: 'text-blue-400' },
-      63: { desc: 'Moderate Rain', icon: 'cloud-rain', color: 'text-blue-500' },
-      65: { desc: 'Heavy Rain', icon: 'cloud-rain-wind', color: 'text-blue-600' },
-      71: { desc: 'Slight Snow', icon: 'snowflake', color: 'text-indigo-200' },
-      73: { desc: 'Moderate Snow', icon: 'snowflake', color: 'text-indigo-300' },
-      75: { desc: 'Heavy Snow', icon: 'snowflake', color: 'text-indigo-400' },
-      80: { desc: 'Slight Rain Showers', icon: 'cloud-sun-rain', color: 'text-sky-400' },
-      81: { desc: 'Moderate Rain Showers', icon: 'cloud-rain', color: 'text-blue-400' },
-      82: { desc: 'Violent Rain Showers', icon: 'cloud-lightning', color: 'text-purple-400' },
-      95: { desc: 'Thunderstorm', icon: 'cloud-lightning', color: 'text-amber-500' },
-      96: { desc: 'Thunderstorm w/ Hail', icon: 'cloud-hail', color: 'text-purple-400' }
-    };
-
-    function getWeatherMeta(code) {
-      return WMO_CODES[code] || { desc: 'Unknown', icon: 'cloud', color: 'text-slate-400' };
-    }
-
-    // Save state to localStorage
     function saveState() {
       try {
-        localStorage.setItem(STORAGE_KEY_UNIT, state.unit);
-        localStorage.setItem(STORAGE_KEY_LOCATIONS, JSON.stringify(state.locations));
-        localStorage.setItem(STORAGE_KEY_GLOBAL_DRAWERS, JSON.stringify(state.globalDrawers));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
       } catch (e) {
-        console.error('Failed to save state to localStorage:', e);
+        console.warn('Failed to save state to localStorage:', e);
       }
     }
 
-    // Unit conversion helpers
-    function convertTemp(celsiusVal) {
-      if (celsiusVal === undefined || celsiusVal === null) return null;
-      if (state.unit === 'fahrenheit') {
-        return (celsiusVal * 9) / 5 + 32;
-      }
-      return celsiusVal;
-    }
-
-    function formatTemp(celsiusVal) {
-      if (celsiusVal === undefined || celsiusVal === null) return '--°';
-      const converted = convertTemp(celsiusVal);
-      return `${Math.round(converted)}°`;
-    }
-
-    function convertWind(kmhVal) {
-      if (kmhVal === undefined || kmhVal === null) return '--';
-      if (state.unit === 'fahrenheit') {
-        return `${Math.round(kmhVal * 0.621371)} mph`;
-      }
-      return `${Math.round(kmhVal)} km/h`;
-    }
-
+    // =========================================================================
+    // INITIALIZATION
+    // =========================================================================
     document.addEventListener('DOMContentLoaded', () => {
       setupUnitToggle();
       setupSearch();
       updateGlobalDrawerButtons();
       renderStack();
+      setupAutoHideBanner();
+      if (window.lucide) lucide.createIcons();
     });
 
-    // Toggle global drawer visibility across all stacks
-    function toggleGlobalDrawer(drawerType) {
-      state.globalDrawers[drawerType] = !state.globalDrawers[drawerType];
-      saveState();
-      updateGlobalDrawerButtons();
-      
-      // Update drawer visibility across all cards without reloading data
-      state.locations.forEach(loc => {
-        const drawerElem = document.getElementById(`drawer-${drawerType}-${loc.id}`);
-        if (drawerElem) {
-          if (state.globalDrawers[drawerType]) {
-            drawerElem.classList.remove('hidden');
-            drawerElem.classList.add('flex');
-          } else {
-            drawerElem.classList.remove('flex');
-            drawerElem.classList.add('hidden');
-          }
-        }
-      });
+    // Smoothly hide instructional banner after 10 seconds
+    function setupAutoHideBanner() {
+      const banner = document.getElementById('info-banner');
+      if (!banner) return;
+
+      setTimeout(() => {
+        banner.style.maxHeight = banner.offsetHeight + 'px';
+        void banner.offsetHeight;
+        banner.style.opacity = '0';
+        banner.style.maxHeight = '0px';
+        banner.style.paddingTop = '0px';
+        banner.style.paddingBottom = '0px';
+        banner.style.marginTop = '0px';
+        banner.style.marginBottom = '0px';
+        banner.style.borderWidth = '0px';
+
+        setTimeout(() => {
+          banner.remove();
+        }, 750);
+      }, 10000);
     }
 
-    function updateGlobalDrawerButtons() {
-      const types = ['hourly', 'daily', 'history'];
-      types.forEach(type => {
-        const btn = document.getElementById(`global-btn-${type}`);
-        if (btn) {
-          if (state.globalDrawers[type]) {
-            btn.className = 'px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 bg-brand-500/20 text-brand-400 border border-brand-500/40 shadow-sm';
-          } else {
-            btn.className = 'px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 bg-slate-800/60 text-slate-400 hover:text-slate-200 border border-transparent';
-          }
-        }
-      });
-    }
-
-    // Toggle Temperature Unit
+    // =========================================================================
+    // UNIT CONVERSION & TOGGLE
+    // =========================================================================
     function setupUnitToggle() {
       const btnF = document.getElementById('unit-f');
       const btnC = document.getElementById('unit-c');
 
       const updateButtons = () => {
-        if (state.unit === 'fahrenheit') {
-          btnF.className = 'px-3 py-1 text-xs font-semibold rounded-lg transition-all text-white bg-brand-600 shadow';
-          btnC.className = 'px-3 py-1 text-xs font-semibold rounded-lg transition-all text-slate-400 hover:text-white';
+        if (appState.unit === 'F') {
+          btnF.className = 'px-3 py-1.5 text-xs font-semibold rounded-lg transition-all text-white bg-brand-600 shadow';
+          btnC.className = 'px-3 py-1.5 text-xs font-semibold rounded-lg transition-all text-slate-400 hover:text-white';
         } else {
-          btnC.className = 'px-3 py-1 text-xs font-semibold rounded-lg transition-all text-white bg-brand-600 shadow';
-          btnF.className = 'px-3 py-1 text-xs font-semibold rounded-lg transition-all text-slate-400 hover:text-white';
+          btnC.className = 'px-3 py-1.5 text-xs font-semibold rounded-lg transition-all text-white bg-brand-600 shadow';
+          btnF.className = 'px-3 py-1.5 text-xs font-semibold rounded-lg transition-all text-slate-400 hover:text-white';
         }
       };
 
       updateButtons();
 
       btnF.addEventListener('click', () => {
-        if (state.unit !== 'fahrenheit') {
-          state.unit = 'fahrenheit';
-          saveState();
-          updateButtons();
-          rerenderAllWeatherData();
-        }
+        if (appState.unit === 'F') return;
+        appState.unit = 'F';
+        saveState();
+        updateButtons();
+        renderStack(false);
       });
 
       btnC.addEventListener('click', () => {
-        if (state.unit !== 'celsius') {
-          state.unit = 'celsius';
-          saveState();
-          updateButtons();
-          rerenderAllWeatherData();
-        }
+        if (appState.unit === 'C') return;
+        appState.unit = 'C';
+        saveState();
+        updateButtons();
+        renderStack(false);
       });
     }
 
-    // Re-render cached weather data instantly on unit toggle
-    function rerenderAllWeatherData() {
-      state.locations.forEach(loc => {
-        const cached = state.weatherData[loc.id];
-        if (cached) {
-          if (cached.forecast) {
-            renderCurrentCell(loc.id, cached.forecast);
-            renderHourlyDrawer(loc.id, cached.forecast);
-            renderDailyDrawer(loc.id, cached.forecast);
-          }
-          if (cached.history) {
-            renderHistoryDrawer(loc.id, cached.history);
-          }
+    function formatTemp(celsius) {
+      if (celsius === null || celsius === undefined || isNaN(celsius)) return '--°';
+      const val = appState.unit === 'F' ? (celsius * 9) / 5 + 32 : celsius;
+      return `${Math.round(val)}°`;
+    }
+
+    function formatWind(kmh) {
+      if (kmh === null || kmh === undefined || isNaN(kmh)) return '--';
+      if (appState.unit === 'F') {
+        return `${Math.round(kmh * 0.621371)} mph`;
+      }
+      return `${Math.round(kmh)} km/h`;
+    }
+
+    function formatPrecip(mm) {
+      if (mm === null || mm === undefined || isNaN(mm)) return '0';
+      if (appState.unit === 'F') {
+        return `${(mm * 0.0393701).toFixed(2)} in`;
+      }
+      return `${mm.toFixed(1)} mm`;
+    }
+
+    // =========================================================================
+    // GLOBAL DRAWER TOOLBAR
+    // =========================================================================
+    function toggleGlobalDrawer(drawerKey) {
+      appState.drawers[drawerKey] = !appState.drawers[drawerKey];
+      saveState();
+      updateGlobalDrawerButtons();
+      renderStack(false);
+    }
+
+    function updateGlobalDrawerButtons() {
+      ['hourly', 'daily', 'history'].forEach((key) => {
+        const btn = document.getElementById(`global-btn-${key}`);
+        if (!btn) return;
+        if (appState.drawers[key]) {
+          btn.className =
+            'px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 bg-brand-600 text-white shadow';
         } else {
-          fetchWeatherForLocation(loc);
+          btn.className =
+            'px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 bg-slate-800/60 text-slate-400 hover:text-slate-200';
         }
       });
     }
 
+    // =========================================================================
+    // LOCATION SEARCH & GEOCODING
+    // =========================================================================
     function setupSearch() {
       const input = document.getElementById('search-input');
       const clearBtn = document.getElementById('clear-search');
-      const resultsDiv = document.getElementById('search-results');
-      let debounceTimer;
+      const resultsBox = document.getElementById('search-results');
 
       input.addEventListener('input', (e) => {
         const query = e.target.value.trim();
-        if (query.length > 0) {
-          clearBtn.classList.remove('hidden');
-        } else {
-          clearBtn.classList.add('hidden');
-          resultsDiv.classList.add('hidden');
+        clearBtn.classList.toggle('hidden', query.length === 0);
+
+        clearTimeout(searchTimeout);
+        if (query.length < 2) {
+          resultsBox.classList.add('hidden');
+          resultsBox.innerHTML = '';
           return;
         }
 
-        clearTimeout(debounceTimer);
-        debounceTimer = setTimeout(async () => {
-          if (query.length < 2) return;
-          try {
-            const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=5&language=en&format=json`);
-            const data = await res.json();
-            
-            if (data.results && data.results.length > 0) {
-              resultsDiv.innerHTML = '';
-              data.results.forEach(item => {
-                const nameParts = [item.name, item.admin1, item.country].filter(Boolean);
-                const fullName = nameParts.join(', ');
-                
-                const btn = document.createElement('button');
-                btn.className = 'w-full text-left px-4 py-2.5 text-xs text-slate-200 hover:bg-slate-800 flex items-center justify-between group transition-colors';
-                btn.innerHTML = `
-                  <span class="truncate font-medium">${fullName}</span>
-                  <i data-lucide="plus" class="w-3.5 h-3.5 text-slate-500 group-hover:text-brand-500 flex-shrink-0"></i>
-                `;
-                btn.addEventListener('click', () => {
-                  const id = `${item.name.toLowerCase().replace(/[^a-z0-9]/g, '-')}-${Date.now()}`;
-                  addLocation({ id, name: fullName, lat: item.latitude, lon: item.longitude });
-                  input.value = '';
-                  clearBtn.classList.add('hidden');
-                  resultsDiv.classList.add('hidden');
-                });
-                resultsDiv.appendChild(btn);
-              });
-              lucide.createIcons();
-              resultsDiv.classList.remove('hidden');
-            } else {
-              resultsDiv.innerHTML = `<div class="px-4 py-3 text-xs text-slate-400 italic">No locations found</div>`;
-              resultsDiv.classList.remove('hidden');
-            }
-          } catch (err) {
-            console.error('Geocoding error:', err);
-          }
-        }, 300);
+        searchTimeout = setTimeout(() => fetchGeocode(query), 320);
       });
 
       clearBtn.addEventListener('click', () => {
         input.value = '';
         clearBtn.classList.add('hidden');
-        resultsDiv.classList.add('hidden');
+        resultsBox.classList.add('hidden');
+        resultsBox.innerHTML = '';
+        input.focus();
       });
 
       document.addEventListener('click', (e) => {
-        if (!input.contains(e.target) && !resultsDiv.contains(e.target)) {
-          resultsDiv.classList.add('hidden');
+        if (!input.contains(e.target) && !resultsBox.contains(e.target)) {
+          resultsBox.classList.add('hidden');
         }
       });
     }
 
-    // Add location to stack
-    function addLocation(loc) {
-      if (state.locations.some(l => l.name === loc.name)) return;
-      state.locations.push(loc);
-      saveState();
-      renderStack();
+    async function fetchGeocode(query) {
+      const resultsBox = document.getElementById('search-results');
+      resultsBox.innerHTML = `<div class="p-3 text-xs text-slate-400 flex items-center gap-2"><i data-lucide="loader-2" class="w-4 h-4 animate-spin text-brand-500"></i> Searching locations...</div>`;
+      resultsBox.classList.remove('hidden');
+      if (window.lucide) lucide.createIcons();
+
+      try {
+        const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=6&language=en&format=json`;
+        const res = await fetch(url);
+        const data = await res.json();
+
+        if (!data.results || data.results.length === 0) {
+          resultsBox.innerHTML = `<div class="p-3 text-xs text-slate-400">No matching locations found.</div>`;
+          return;
+        }
+
+        resultsBox.innerHTML = data.results
+          .map((item) => {
+            const regionParts = [item.admin1, item.country].filter(Boolean);
+            const regionText = regionParts.join(', ');
+            const safeName = item.name.replace(/'/g, "\\'");
+            const safeRegion = regionText.replace(/'/g, "\\'");
+            return `
+              <button
+                type="button"
+                onclick="addLocation('${safeName}', '${safeRegion}', ${item.latitude}, ${item.longitude})"
+                class="w-full text-left px-4 py-2.5 hover:bg-slate-800/90 transition-colors flex items-center justify-between gap-2"
+              >
+                <div>
+                  <div class="text-sm font-medium text-slate-100">${item.name}</div>
+                  <div class="text-xs text-slate-400">${regionText}</div>
+                </div>
+                <span class="text-[11px] text-brand-400 font-medium">+ Add</span>
+              </button>
+            `;
+          })
+          .join('');
+      } catch (err) {
+        resultsBox.innerHTML = `<div class="p-3 text-xs text-rose-400">Error searching locations. Please try again.</div>`;
+      }
     }
 
-    function renderStack() {
-      const container = document.getElementById('stack-container');
-      const emptyState = document.getElementById('empty-state');
+    function addLocation(name, region, lat, lon) {
+      const id = `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${lat.toFixed(2)}-${lon.toFixed(2)}`;
+      const exists = appState.locations.some((loc) => loc.id === id);
 
-      if (state.locations.length === 0) {
-        container.innerHTML = '';
-        emptyState.classList.remove('hidden');
+      const input = document.getElementById('search-input');
+      const clearBtn = document.getElementById('clear-search');
+      const resultsBox = document.getElementById('search-results');
+
+      input.value = '';
+      clearBtn.classList.add('hidden');
+      resultsBox.classList.add('hidden');
+
+      if (exists) {
+        showToast(`${name} is already in your stack`);
         return;
       }
 
-      emptyState.classList.add('hidden');
-      container.innerHTML = '';
-
-      state.locations.forEach((loc, index) => {
-        const isFirst = index === 0;
-        const isLast = index === state.locations.length - 1;
-
-        const row = document.createElement('div');
-        row.className = 'bg-slate-900/80 border border-slate-800 rounded-2xl shadow-xl overflow-hidden transition-all';
-        row.id = `location-row-${loc.id}`;
-
-        row.innerHTML = `
-          <!-- Location Header Bar -->
-          <div class="px-5 py-3 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between gap-3">
-            <div class="flex items-center gap-3 min-w-0">
-              <div class="flex items-center gap-1 bg-slate-800/80 rounded-lg p-1 border border-slate-700/50">
-                <button onclick="moveLocation(${index}, -1)" ${isFirst ? 'disabled class="opacity-30 cursor-not-allowed text-slate-500 p-1"' : 'class="p-1 text-slate-300 hover:text-white hover:bg-slate-700/50 rounded transition"'} title="Move Up">
-                  <i data-lucide="chevron-up" class="w-3.5 h-3.5"></i>
-                </button>
-                <button onclick="moveLocation(${index}, 1)" ${isLast ? 'disabled class="opacity-30 cursor-not-allowed text-slate-500 p-1"' : 'class="p-1 text-slate-300 hover:text-white hover:bg-slate-700/50 rounded transition"'} title="Move Down">
-                  <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
-                </button>
-              </div>
-              <div class="min-w-0">
-                <h2 class="text-sm font-bold text-white truncate">${loc.name}</h2>
-                <div id="summary-temp-${loc.id}" class="text-xs text-slate-400 truncate">Loading forecast...</div>
-              </div>
-            </div>
-
-            <!-- Remove Button -->
-            <button onclick="removeLocation('${loc.id}')" class="p-1.5 text-slate-400 hover:text-red-400 hover:bg-red-500/10 rounded-xl transition" title="Remove Location">
-              <i data-lucide="trash-2" class="w-4 h-4"></i>
-            </button>
-          </div>
-
-          <!-- Vertically Stacked Full-Width Horizontal Strips -->
-          <div class="p-4 flex flex-col gap-3">
-            
-            <!-- Strip 1: Current Conditions (Full-Width Horizontal Strip) -->
-            <div class="w-full bg-slate-800/50 rounded-xl border border-slate-700/50 p-4 flex flex-wrap items-center justify-between gap-6">
-              <div class="flex items-center gap-4">
-                <div id="current-icon-${loc.id}" class="p-3 rounded-xl bg-slate-800 text-amber-400">
-                  <i data-lucide="cloud" class="w-7 h-7"></i>
-                </div>
-                <div>
-                  <span class="text-[10px] uppercase font-bold tracking-wider text-brand-400 block">Current Conditions</span>
-                  <div class="flex items-baseline gap-2.5 mt-0.5">
-                    <span id="current-temp-${loc.id}" class="text-3xl font-extrabold text-white">--°</span>
-                    <span id="current-desc-${loc.id}" class="text-sm font-semibold text-slate-200">Fetching weather...</span>
-                    <span id="current-feels-${loc.id}" class="text-xs text-slate-400">Feels --°</span>
-                  </div>
-                </div>
-              </div>
-
-              <div class="flex flex-wrap items-center gap-6 sm:gap-8 text-xs">
-                <div>
-                  <span class="text-slate-500 block text-[11px]">Wind</span>
-                  <span id="wind-${loc.id}" class="font-semibold text-slate-200">--</span>
-                </div>
-                <div>
-                  <span class="text-slate-500 block text-[11px]">Humidity</span>
-                  <span id="humidity-${loc.id}" class="font-semibold text-slate-200">--</span>
-                </div>
-                <div>
-                  <span class="text-slate-500 block text-[11px]">Precip</span>
-                  <span id="precip-${loc.id}" class="font-semibold text-slate-200">--</span>
-                </div>
-                <div>
-                  <span class="text-slate-500 block text-[11px]">Pressure</span>
-                  <span id="pressure-${loc.id}" class="font-semibold text-slate-200">--</span>
-                </div>
-              </div>
-            </div>
-
-            <!-- Strip 2: Hourly Forecast (Full-Width Horizontal Strip) -->
-            <div id="drawer-hourly-${loc.id}" class="${state.globalDrawers.hourly ? 'flex' : 'hidden'} w-full flex-col bg-slate-800/30 rounded-xl border border-slate-700/40 p-3">
-              <div class="flex items-center justify-between mb-2 px-1">
-                <span class="text-[10px] uppercase font-bold tracking-wider text-sky-400">Hourly Forecast (24h)</span>
-                <span class="text-[10px] text-slate-500">Scroll left/right →</span>
-              </div>
-              <div id="hourly-list-${loc.id}" class="flex gap-2.5 overflow-x-auto custom-scrollbar pb-2 w-full"></div>
-            </div>
-
-            <!-- Strip 3: 10-Day Forecast (Full-Width Horizontal Strip) -->
-            <div id="drawer-daily-${loc.id}" class="${state.globalDrawers.daily ? 'flex' : 'hidden'} w-full flex-col bg-slate-800/30 rounded-xl border border-slate-700/40 p-3">
-              <div class="flex items-center justify-between mb-2 px-1">
-                <span class="text-[10px] uppercase font-bold tracking-wider text-amber-400">10-Day Daily Forecast</span>
-                <span class="text-[10px] text-slate-500">Scroll left/right →</span>
-              </div>
-              <div id="daily-list-${loc.id}" class="flex gap-2.5 overflow-x-auto custom-scrollbar pb-2 w-full"></div>
-            </div>
-
-            <!-- Strip 4: Past 7 Days History (Full-Width Horizontal Strip) -->
-            <div id="drawer-history-${loc.id}" class="${state.globalDrawers.history ? 'flex' : 'hidden'} w-full flex-col bg-slate-800/30 rounded-xl border border-slate-700/40 p-3">
-              <div class="flex items-center justify-between mb-2 px-1">
-                <span class="text-[10px] uppercase font-bold tracking-wider text-purple-400">Past 7 Days History</span>
-                <span class="text-[10px] text-slate-500">Scroll left/right →</span>
-              </div>
-              <div id="history-list-${loc.id}" class="flex gap-2.5 overflow-x-auto custom-scrollbar pb-2 w-full"></div>
-            </div>
-
-          </div>
-        `;
-
-        container.appendChild(row);
-
-        // Fetch or render cached weather data
-        if (state.weatherData[loc.id]) {
-          const cached = state.weatherData[loc.id];
-          if (cached.forecast) {
-            renderCurrentCell(loc.id, cached.forecast);
-            renderHourlyDrawer(loc.id, cached.forecast);
-            renderDailyDrawer(loc.id, cached.forecast);
-          }
-          if (cached.history) {
-            renderHistoryDrawer(loc.id, cached.history);
-          }
-        } else {
-          fetchWeatherForLocation(loc);
-        }
-      });
-
-      lucide.createIcons();
+      appState.locations.push({ id, name, region, lat, lon });
+      saveState();
+      renderStack(true);
+      showToast(`Added ${name} to stack`);
     }
 
-    // Stack Order Manipulation
+    function removeLocation(index) {
+      const removed = appState.locations.splice(index, 1)[0];
+      saveState();
+      renderStack(false);
+      if (removed) showToast(`Removed ${removed.name}`);
+    }
+
     function moveLocation(index, direction) {
-      const targetIndex = index + direction;
-      if (targetIndex < 0 || targetIndex >= state.locations.length) return;
-      const temp = state.locations[index];
-      state.locations[index] = state.locations[targetIndex];
-      state.locations[targetIndex] = temp;
+      const newIndex = index + direction;
+      if (newIndex < 0 || newIndex >= appState.locations.length) return;
+      const temp = appState.locations[index];
+      appState.locations[index] = appState.locations[newIndex];
+      appState.locations[newIndex] = temp;
       saveState();
-      renderStack();
+      renderStack(false);
     }
 
-    function removeLocation(locId) {
-      state.locations = state.locations.filter(l => l.id !== locId);
-      delete state.weatherData[locId];
-      saveState();
-      renderStack();
-    }
-
+    // =========================================================================
+    // WEATHER API FETCHING (OPEN-METEO)
+    // =========================================================================
     async function fetchWeatherForLocation(loc) {
-      const forecastUrl = `https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,surface_pressure,wind_speed_10m,precipitation&hourly=temperature_2m,precipitation_probability,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=10&temperature_unit=celsius&wind_speed_unit=kmh&timezone=auto`;
+      if (weatherCache[loc.id] && !weatherCache[loc.id].error) {
+        return weatherCache[loc.id];
+      }
 
-      const today = new Date();
-      const pastStart = new Date(today);
-      pastStart.setDate(today.getDate() - 7);
-      const pastEnd = new Date(today);
-      pastEnd.setDate(today.getDate() - 1);
-
-      const formatDate = (d) => d.toISOString().split('T')[0];
-      const historyUrl = `https://archive-api.open-meteo.com/v1/archive?latitude=${loc.lat}&longitude=${loc.lon}&start_date=${formatDate(pastStart)}&end_date=${formatDate(pastEnd)}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum&temperature_unit=celsius&timezone=auto`;
+      weatherCache[loc.id] = { loading: true };
 
       try {
+        const forecastUrl =
+          `https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}` +
+          `&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,surface_pressure,wind_speed_10m` +
+          `&hourly=temperature_2m,precipitation_probability,weather_code` +
+          `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max` +
+          `&timezone=auto&forecast_days=10`;
+
+        const endDate = new Date();
+        endDate.setDate(endDate.getDate() - 1);
+        const startDate = new Date();
+        startDate.setDate(startDate.getDate() - 7);
+
+        const fmtDate = (d) => d.toISOString().split('T')[0];
+        const historyUrl =
+          `https://archive-api.open-meteo.com/v1/archive?latitude=${loc.lat}&longitude=${loc.lon}` +
+          `&start_date=${fmtDate(startDate)}&end_date=${fmtDate(endDate)}` +
+          `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum` +
+          `&timezone=auto`;
+
         const [forecastRes, historyRes] = await Promise.all([
           fetch(forecastUrl),
           fetch(historyUrl).catch(() => null)
         ]);
 
+        if (!forecastRes.ok) throw new Error('Forecast API error');
+
         const forecastData = await forecastRes.json();
-        const historyData = historyRes ? await historyRes.json() : null;
+        const historyData = historyRes && historyRes.ok ? await historyRes.json() : null;
 
-        state.weatherData[loc.id] = { forecast: forecastData, history: historyData };
-
-        renderCurrentCell(loc.id, forecastData);
-        renderHourlyDrawer(loc.id, forecastData);
-        renderDailyDrawer(loc.id, forecastData);
-        if (historyData) {
-          renderHistoryDrawer(loc.id, historyData);
-        }
-      } catch (error) {
-        console.error(`Error fetching weather for ${loc.name}:`, error);
-        const descElem = document.getElementById(`current-desc-${loc.id}`);
-        if (descElem) descElem.textContent = 'Error loading weather data.';
+        weatherCache[loc.id] = {
+          loading: false,
+          error: null,
+          forecast: forecastData,
+          history: historyData
+        };
+      } catch (err) {
+        weatherCache[loc.id] = {
+          loading: false,
+          error: 'Unable to load weather data'
+        };
       }
+
+      return weatherCache[loc.id];
     }
 
-    function renderCurrentCell(locId, data) {
-      if (!data || !data.current) return;
-      const current = data.current;
-      const daily = data.daily;
+    // =========================================================================
+    // WMO WEATHER CODE MAPPING
+    // =========================================================================
+    function getWeatherMeta(code) {
+      const map = {
+        0: { label: 'Clear Sky', icon: 'sun', color: 'text-amber-400' },
+        1: { label: 'Mainly Clear', icon: 'sun', color: 'text-amber-300' },
+        2: { label: 'Partly Cloudy', icon: 'cloud-sun', color: 'text-amber-200' },
+        3: { label: 'Overcast', icon: 'cloud', color: 'text-slate-400' },
+        45: { label: 'Fog', icon: 'cloud-fog', color: 'text-slate-400' },
+        48: { label: 'Rime Fog', icon: 'cloud-fog', color: 'text-slate-300' },
+        51: { label: 'Light Drizzle', icon: 'cloud-drizzle', color: 'text-sky-300' },
+        53: { label: 'Drizzle', icon: 'cloud-drizzle', color: 'text-sky-400' },
+        55: { label: 'Dense Drizzle', icon: 'cloud-drizzle', color: 'text-sky-500' },
+        61: { label: 'Light Rain', icon: 'cloud-rain', color: 'text-blue-300' },
+        63: { label: 'Moderate Rain', icon: 'cloud-rain', color: 'text-blue-400' },
+        65: { label: 'Heavy Rain', icon: 'cloud-rain', color: 'text-blue-500' },
+        71: { label: 'Light Snow', icon: 'snowflake', color: 'text-cyan-200' },
+        73: { label: 'Moderate Snow', icon: 'snowflake', color: 'text-cyan-300' },
+        75: { label: 'Heavy Snow', icon: 'snowflake', color: 'text-cyan-400' },
+        80: { label: 'Rain Showers', icon: 'cloud-rain', color: 'text-blue-400' },
+        81: { label: 'Heavy Showers', icon: 'cloud-rain', color: 'text-blue-500' },
+        82: { label: 'Violent Showers', icon: 'cloud-lightning', color: 'text-indigo-400' },
+        95: { label: 'Thunderstorm', icon: 'cloud-lightning', color: 'text-purple-400' },
+        96: { label: 'T-Storm & Hail', icon: 'cloud-lightning', color: 'text-purple-500' },
+        99: { label: 'Severe T-Storm', icon: 'cloud-lightning', color: 'text-rose-400' }
+      };
+      return map[code] || { label: 'Cloudy', icon: 'cloud', color: 'text-slate-400' };
+    }
+
+    // =========================================================================
+    // RENDERING STACK & STRIPS
+    // =========================================================================
+    async function renderStack(fetchMissing = true) {
+      const container = document.getElementById('stack-container');
+      const emptyState = document.getElementById('empty-state');
+
+      if (appState.locations.length === 0) {
+        container.innerHTML = '';
+        emptyState.classList.remove('hidden');
+        if (window.lucide) lucide.createIcons();
+        return;
+      }
+
+      emptyState.classList.add('hidden');
+
+      if (fetchMissing) {
+        // Render skeletons first for uncached items
+        container.innerHTML = appState.locations
+          .map((loc, idx) => renderLocationCard(loc, idx, weatherCache[loc.id] || { loading: true }))
+          .join('');
+        if (window.lucide) lucide.createIcons();
+
+        await Promise.all(appState.locations.map((loc) => fetchWeatherForLocation(loc)));
+      }
+
+      container.innerHTML = appState.locations
+        .map((loc, idx) => renderLocationCard(loc, idx, weatherCache[loc.id] || { loading: true }))
+        .join('');
+
+      if (window.lucide) lucide.createIcons();
+      attachDragScrollListeners();
+    }
+
+    function renderLocationCard(loc, idx, cacheEntry) {
+      const isFirst = idx === 0;
+      const isLast = idx === appState.locations.length - 1;
+
+      if (cacheEntry.loading) {
+        return `
+          <section class="bg-slate-900/70 border border-slate-800/90 rounded-2xl p-5 shadow-lg">
+            <div class="flex items-center justify-between mb-3">
+              <div>
+                <h2 class="text-base font-bold text-white">${loc.name}</h2>
+                <p class="text-xs text-slate-400">${loc.region}</p>
+              </div>
+              <div class="flex items-center gap-1.5 text-xs text-brand-400">
+                <i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i> Loading weather...
+              </div>
+            </div>
+            <div class="h-16 bg-slate-800/40 rounded-xl animate-pulse"></div>
+          </section>
+        `;
+      }
+
+      if (cacheEntry.error || !cacheEntry.forecast) {
+        return `
+          <section class="bg-slate-900/70 border border-rose-900/50 rounded-2xl p-5 shadow-lg flex items-center justify-between">
+            <div>
+              <h2 class="text-base font-bold text-white">${loc.name}</h2>
+              <p class="text-xs text-rose-400 mt-0.5">${cacheEntry.error || 'Error loading data'}</p>
+            </div>
+            <button onclick="removeLocation(${idx})" class="px-3 py-1.5 bg-slate-800 hover:bg-rose-600/20 text-slate-300 hover:text-rose-300 rounded-lg text-xs transition-colors">
+              Remove
+            </button>
+          </section>
+        `;
+      }
+
+      const current = cacheEntry.forecast.current;
       const meta = getWeatherMeta(current.weather_code);
+      const currentSummary = `${loc.name} (${loc.region}) — Now: ${formatTemp(current.temperature_2m)} (${meta.label}), Feels like ${formatTemp(current.apparent_temperature)}, Wind ${formatWind(current.wind_speed_10m)}, Humidity ${current.relative_humidity_2m}%`;
 
-      const summaryElem = document.getElementById(`summary-temp-${locId}`);
-      if (summaryElem && daily) {
-        summaryElem.innerHTML = `<span class="font-bold text-slate-200">${formatTemp(current.temperature_2m)}</span> | High: ${formatTemp(daily.temperature_2m_max[0])} Low: ${formatTemp(daily.temperature_2m_min[0])}`;
-      }
-
-      const tempElem = document.getElementById(`current-temp-${locId}`);
-      const feelsElem = document.getElementById(`current-feels-${locId}`);
-      const descElem = document.getElementById(`current-desc-${locId}`);
-      const iconElem = document.getElementById(`current-icon-${locId}`);
-
-      if (tempElem) tempElem.textContent = formatTemp(current.temperature_2m);
-      if (feelsElem) feelsElem.textContent = `Feels ${formatTemp(current.apparent_temperature)}`;
-      if (descElem) descElem.textContent = meta.desc;
-
-      if (iconElem) {
-        iconElem.className = `p-2 rounded-xl bg-slate-800 ${meta.color}`;
-        iconElem.innerHTML = `<i data-lucide="${meta.icon}" class="w-6 h-6"></i>`;
-      }
-
-      const windElem = document.getElementById(`wind-${locId}`);
-      const humidityElem = document.getElementById(`humidity-${locId}`);
-      const precipElem = document.getElementById(`precip-${locId}`);
-      const pressureElem = document.getElementById(`pressure-${locId}`);
-
-      if (windElem) windElem.textContent = convertWind(current.wind_speed_10m);
-      if (humidityElem) humidityElem.textContent = `${current.relative_humidity_2m}%`;
-      if (precipElem) precipElem.textContent = `${current.precipitation} mm`;
-      if (pressureElem) pressureElem.textContent = `${Math.round(current.surface_pressure)} hPa`;
-
-      lucide.createIcons();
-    }
-
-    function renderHourlyDrawer(locId, data) {
-      const container = document.getElementById(`hourly-list-${locId}`);
-      if (!container || !data.hourly) return;
-
-      const hourly = data.hourly;
-      const now = new Date();
-      
-      let startIndex = hourly.time.findIndex(t => new Date(t) >= now);
-      if (startIndex === -1) startIndex = 0;
-
-      const times = hourly.time.slice(startIndex, startIndex + 24);
-      const temps = hourly.temperature_2m.slice(startIndex, startIndex + 24);
-      const codes = hourly.weather_code.slice(startIndex, startIndex + 24);
-      const precips = hourly.precipitation_probability.slice(startIndex, startIndex + 24);
-
-      container.innerHTML = '';
-
-      times.forEach((timeStr, i) => {
-        const timeObj = new Date(timeStr);
-        const hourLabel = i === 0 ? 'Now' : timeObj.toLocaleTimeString([], { hour: 'numeric', hour12: true });
-        const meta = getWeatherMeta(codes[i]);
-
-        const item = document.createElement('div');
-        item.className = 'flex-shrink-0 flex flex-col items-center justify-between p-2.5 bg-slate-800/40 hover:bg-slate-800/80 rounded-xl border border-slate-700/40 w-[72px] text-center transition-all';
-        item.innerHTML = `
-          <span class="text-[11px] font-medium text-slate-400">${hourLabel}</span>
-          <div class="my-1.5 ${meta.color}" title="${meta.desc}">
-            <i data-lucide="${meta.icon}" class="w-5 h-5"></i>
-          </div>
-          <span class="text-xs font-bold text-slate-100">${formatTemp(temps[i])}</span>
-          <div class="flex items-center gap-0.5 text-[10px] text-sky-400 mt-1">
-            <i data-lucide="droplet" class="w-2.5 h-2.5"></i>
-            <span>${precips[i] !== null ? precips[i] : 0}%</span>
-          </div>
-        `;
-        container.appendChild(item);
-      });
-
-      lucide.createIcons();
-    }
-
-    function renderDailyDrawer(locId, data) {
-      const container = document.getElementById(`daily-list-${locId}`);
-      if (!container || !data.daily) return;
-
-      const daily = data.daily;
-      container.innerHTML = '';
-
-      const allMins = daily.temperature_2m_min;
-      const allMaxs = daily.temperature_2m_max;
-      const minTemp = Math.min(...allMins);
-      const maxTemp = Math.max(...allMaxs);
-      const tempRange = maxTemp - minTemp || 1;
-
-      daily.time.forEach((dateStr, i) => {
-        const dateObj = new Date(dateStr + 'T00:00:00');
-        const dayName = i === 0 ? 'Today' : dateObj.toLocaleDateString([], { weekday: 'short' });
-        const dateFormatted = dateObj.toLocaleDateString([], { month: 'numeric', day: 'numeric' });
-        const meta = getWeatherMeta(daily.weather_code[i]);
-
-        const dayMin = daily.temperature_2m_min[i];
-        const dayMax = daily.temperature_2m_max[i];
-
-        const leftPercent = Math.max(0, Math.min(100, ((dayMin - minTemp) / tempRange) * 100));
-        const widthPercent = Math.max(10, Math.min(100, ((dayMax - dayMin) / tempRange) * 100));
-
-        const item = document.createElement('div');
-        item.className = 'flex-shrink-0 flex flex-col items-center justify-between p-3 bg-slate-800/40 hover:bg-slate-800/80 rounded-xl border border-slate-700/40 w-[108px] text-center transition-all';
-        item.innerHTML = `
-          <div class="flex flex-col">
-            <span class="text-xs font-semibold text-slate-200">${dayName}</span>
-            <span class="text-[10px] text-slate-500">${dateFormatted}</span>
-          </div>
-
-          <div class="my-2 ${meta.color}" title="${meta.desc}">
-            <i data-lucide="${meta.icon}" class="w-6 h-6"></i>
-          </div>
-
-          <div class="w-full space-y-1">
-            <div class="flex justify-between items-center text-xs font-medium px-1">
-              <span class="text-slate-400">${formatTemp(dayMin)}</span>
-              <span class="text-slate-100 font-bold">${formatTemp(dayMax)}</span>
+      return `
+        <section class="bg-slate-900/75 border border-slate-800/90 rounded-2xl p-4 sm:p-5 shadow-xl space-y-4">
+          
+          <!-- Top Bar: Location Title + Reorder / Remove Controls -->
+          <div class="flex items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="flex items-center justify-center w-6 h-6 rounded-lg bg-brand-500/15 border border-brand-500/30 text-brand-400 text-xs font-bold flex-shrink-0">
+                ${idx + 1}
+              </span>
+              <div class="truncate">
+                <h2 class="text-base sm:text-lg font-bold text-white truncate leading-tight">${loc.name}</h2>
+                <p class="text-xs text-slate-400 truncate">${loc.region}</p>
+              </div>
             </div>
-            
-            <div class="h-1.5 w-full bg-slate-900 rounded-full overflow-hidden relative">
-              <div 
-                class="h-full bg-gradient-to-r from-blue-400 to-amber-400 rounded-full" 
-                style="margin-left: ${leftPercent}%; width: ${widthPercent}%;"
-              ></div>
+
+            <div class="flex items-center gap-1 flex-shrink-0">
+              <button
+                onclick="moveLocation(${idx}, -1)"
+                ${isFirst ? 'disabled' : ''}
+                title="Move Up"
+                class="p-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 disabled:opacity-30 disabled:pointer-events-none text-slate-300 transition-colors"
+              >
+                <i data-lucide="chevron-up" class="w-4 h-4"></i>
+              </button>
+              <button
+                onclick="moveLocation(${idx}, 1)"
+                ${isLast ? 'disabled' : ''}
+                title="Move Down"
+                class="p-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 disabled:opacity-30 disabled:pointer-events-none text-slate-300 transition-colors"
+              >
+                <i data-lucide="chevron-down" class="w-4 h-4"></i>
+              </button>
+              <button
+                onclick="removeLocation(${idx})"
+                title="Remove Location"
+                class="p-1.5 rounded-lg bg-slate-800/80 hover:bg-rose-600/30 text-slate-400 hover:text-rose-300 transition-colors ml-1"
+              >
+                <i data-lucide="trash-2" class="w-4 h-4"></i>
+              </button>
             </div>
           </div>
 
-          <div class="flex items-center gap-1 text-[10px] text-sky-400 mt-2">
-            <i data-lucide="cloud-rain" class="w-3 h-3"></i>
-            <span>${daily.precipitation_probability_max[i] || 0}%</span>
-          </div>
-        `;
-        container.appendChild(item);
-      });
+          <!-- Strip 1: Current Conditions Banner (Click to Copy) -->
+          <div
+            onclick="handleCellClick(this, '${escapeAttr(currentSummary)}')"
+            title="Click to copy current conditions"
+            class="cursor-pointer bg-gradient-to-r from-slate-800/90 via-slate-800/60 to-slate-900/90 hover:border-brand-500/50 border border-slate-700/70 rounded-xl p-3.5 sm:px-5 flex flex-wrap items-center justify-between gap-4 transition-colors"
+          >
+            <div class="flex items-center gap-4">
+              <div class="p-2.5 rounded-xl bg-slate-950/60 border border-slate-700/50 ${meta.color}">
+                <i data-lucide="${meta.icon}" class="w-7 h-7"></i>
+              </div>
+              <div>
+                <div class="flex items-baseline gap-2.5">
+                  <span class="text-3xl font-extrabold tracking-tight text-white">${formatTemp(current.temperature_2m)}</span>
+                  <span class="text-sm font-medium text-slate-200">${meta.label}</span>
+                </div>
+                <div class="text-xs text-slate-400 mt-0.5">Feels like ${formatTemp(current.apparent_temperature)}</div>
+              </div>
+            </div>
 
-      lucide.createIcons();
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-6 text-xs">
+              <div>
+                <span class="text-slate-400 block">Wind</span>
+                <span class="font-semibold text-slate-200">${formatWind(current.wind_speed_10m)}</span>
+              </div>
+              <div>
+                <span class="text-slate-400 block">Humidity</span>
+                <span class="font-semibold text-slate-200">${current.relative_humidity_2m}%</span>
+              </div>
+              <div>
+                <span class="text-slate-400 block">Precip</span>
+                <span class="font-semibold text-slate-200">${formatPrecip(current.precipitation)}</span>
+              </div>
+              <div>
+                <span class="text-slate-400 block">Pressure</span>
+                <span class="font-semibold text-slate-200">${Math.round(current.surface_pressure)} hPa</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Strip 2: Hourly 24h Forecast -->
+          ${appState.drawers.hourly ? renderHourlyStrip(loc, cacheEntry.forecast) : ''}
+
+          <!-- Strip 3: 10-Day Forecast -->
+          ${appState.drawers.daily ? renderDailyStrip(loc, cacheEntry.forecast) : ''}
+
+          <!-- Strip 4: Past 7 Days History -->
+          ${appState.drawers.history ? renderHistoryStrip(loc, cacheEntry.history) : ''}
+
+        </section>
+      `;
     }
 
-    function renderHistoryDrawer(locId, data) {
-      const container = document.getElementById(`history-list-${locId}`);
-      if (!container || !data.daily) return;
+    function renderHourlyStrip(loc, forecast) {
+      const hourly = forecast.hourly;
+      const currentHourISO = forecast.current.time.slice(0, 13);
+      let startIdx = hourly.time.findIndex((t) => t.startsWith(currentHourISO));
+      if (startIdx < 0) startIdx = 0;
 
-      const daily = data.daily;
-      container.innerHTML = '';
+      const sliceEnd = Math.min(startIdx + 24, hourly.time.length);
+      let cellsHtml = '';
 
-      daily.time.forEach((dateStr, i) => {
-        const dateObj = new Date(dateStr + 'T00:00:00');
-        const dateFormatted = dateObj.toLocaleDateString([], { weekday: 'short', month: 'numeric', day: 'numeric' });
-        const meta = getWeatherMeta(daily.weather_code[i]);
+      for (let i = startIdx; i < sliceEnd; i++) {
+        const dt = new Date(hourly.time[i]);
+        const hourLabel = i === startIdx ? 'Now' : dt.toLocaleTimeString([], { hour: 'numeric' });
+        const temp = hourly.temperature_2m[i];
+        const pop = hourly.precipitation_probability?.[i] ?? 0;
+        const meta = getWeatherMeta(hourly.weather_code[i]);
+        const copyText = `${loc.name} (${hourLabel}): ${formatTemp(temp)}, ${meta.label}, Precip ${pop}%`;
 
-        const item = document.createElement('div');
-        item.className = 'flex-shrink-0 flex flex-col items-center justify-between p-3 bg-slate-800/30 rounded-xl border border-slate-700/30 w-[104px] text-center';
-        item.innerHTML = `
-          <span class="text-[11px] font-medium text-slate-400">${dateFormatted}</span>
-
-          <div class="my-2 ${meta.color}" title="${meta.desc}">
-            <i data-lucide="${meta.icon}" class="w-5 h-5"></i>
+        cellsHtml += `
+          <div
+            onclick="handleCellClick(this, '${escapeAttr(copyText)}')"
+            class="flex-shrink-0 w-24 bg-slate-950/60 hover:bg-slate-800/80 border border-slate-800/90 hover:border-brand-500/40 rounded-xl p-2.5 text-center cursor-pointer transition-colors"
+          >
+            <div class="text-[11px] font-medium ${i === startIdx ? 'text-brand-400 font-bold' : 'text-slate-400'}">${hourLabel}</div>
+            <div class="my-2 flex justify-center ${meta.color}">
+              <i data-lucide="${meta.icon}" class="w-5 h-5"></i>
+            </div>
+            <div class="text-sm font-bold text-white">${formatTemp(temp)}</div>
+            <div class="text-[10px] text-sky-400 mt-1 flex items-center justify-center gap-0.5">
+              <i data-lucide="droplet" class="w-2.5 h-2.5"></i> ${pop}%
+            </div>
           </div>
-
-          <div class="text-xs">
-            <span class="font-bold text-slate-200">${formatTemp(daily.temperature_2m_max[i])}</span>
-            <span class="text-slate-500 mx-0.5">/</span>
-            <span class="text-slate-400">${formatTemp(daily.temperature_2m_min[i])}</span>
-          </div>
-
-          <span class="text-[10px] text-slate-500 mt-1">
-            Precip: ${daily.precipitation_sum[i] ? daily.precipitation_sum[i].toFixed(1) : 0} mm
-          </span>
         `;
-        container.appendChild(item);
+      }
+
+      return `
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400 px-1">
+            <span class="flex items-center gap-1.5"><i data-lucide="clock" class="w-3.5 h-3.5 text-brand-400"></i> 24-Hour Forecast</span>
+            <span class="text-[10px] font-normal text-slate-500">Drag or scroll horizontally • Click cell to copy</span>
+          </div>
+          <div class="drag-scroll-strip flex gap-2.5 overflow-x-auto custom-scrollbar pb-2">
+            ${cellsHtml}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderDailyStrip(loc, forecast) {
+      const daily = forecast.daily;
+      let cellsHtml = '';
+
+      for (let i = 0; i < daily.time.length; i++) {
+        const dt = new Date(daily.time[i] + 'T12:00:00');
+        const dayName = i === 0 ? 'Today' : dt.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+        const maxT = daily.temperature_2m_max[i];
+        const minT = daily.temperature_2m_min[i];
+        const pop = daily.precipitation_probability_max?.[i] ?? 0;
+        const meta = getWeatherMeta(daily.weather_code[i]);
+        const copyText = `${loc.name} (${dayName}): High ${formatTemp(maxT)} / Low ${formatTemp(minT)}, ${meta.label}, Precip ${pop}%`;
+
+        cellsHtml += `
+          <div
+            onclick="handleCellClick(this, '${escapeAttr(copyText)}')"
+            class="flex-shrink-0 w-32 bg-slate-950/60 hover:bg-slate-800/80 border border-slate-800/90 hover:border-brand-500/40 rounded-xl p-3 text-center cursor-pointer transition-colors"
+          >
+            <div class="text-xs font-semibold ${i === 0 ? 'text-brand-400' : 'text-slate-300'} truncate">${dayName}</div>
+            <div class="my-2 flex justify-center ${meta.color}">
+              <i data-lucide="${meta.icon}" class="w-6 h-6"></i>
+            </div>
+            <div class="text-[11px] text-slate-400 truncate mb-1.5">${meta.label}</div>
+            <div class="flex items-center justify-center gap-2 text-xs font-bold">
+              <span class="text-white">${formatTemp(maxT)}</span>
+              <span class="text-slate-500">/</span>
+              <span class="text-slate-400">${formatTemp(minT)}</span>
+            </div>
+            <div class="text-[10px] text-sky-400 mt-1.5 flex items-center justify-center gap-0.5">
+              <i data-lucide="droplet" class="w-2.5 h-2.5"></i> ${pop}%
+            </div>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400 px-1">
+            <span class="flex items-center gap-1.5"><i data-lucide="calendar" class="w-3.5 h-3.5 text-brand-400"></i> 10-Day Forecast</span>
+          </div>
+          <div class="drag-scroll-strip flex gap-2.5 overflow-x-auto custom-scrollbar pb-2">
+            ${cellsHtml}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderHistoryStrip(loc, history) {
+      if (!history || !history.daily || !history.daily.time) {
+        return `
+          <div class="text-xs text-slate-500 italic px-1">Historical data unavailable for this location.</div>
+        `;
+      }
+
+      const daily = history.daily;
+      let cellsHtml = '';
+
+      for (let i = daily.time.length - 1; i >= 0; i--) {
+        const dt = new Date(daily.time[i] + 'T12:00:00');
+        const dayName = dt.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+        const maxT = daily.temperature_2m_max[i];
+        const minT = daily.temperature_2m_min[i];
+        const precip = daily.precipitation_sum?.[i] ?? 0;
+        const meta = getWeatherMeta(daily.weather_code[i]);
+        const copyText = `${loc.name} History (${dayName}): High ${formatTemp(maxT)} / Low ${formatTemp(minT)}, ${meta.label}, Precip ${formatPrecip(precip)}`;
+
+        cellsHtml += `
+          <div
+            onclick="handleCellClick(this, '${escapeAttr(copyText)}')"
+            class="flex-shrink-0 w-32 bg-slate-950/40 hover:bg-slate-800/70 border border-slate-800/70 hover:border-amber-500/40 rounded-xl p-3 text-center cursor-pointer transition-colors"
+          >
+            <div class="text-xs font-semibold text-slate-300 truncate">${dayName}</div>
+            <div class="my-2 flex justify-center ${meta.color}">
+              <i data-lucide="${meta.icon}" class="w-5 h-5"></i>
+            </div>
+            <div class="flex items-center justify-center gap-2 text-xs font-bold">
+              <span class="text-slate-200">${formatTemp(maxT)}</span>
+              <span class="text-slate-600">/</span>
+              <span class="text-slate-400">${formatTemp(minT)}</span>
+            </div>
+            <div class="text-[10px] text-slate-400 mt-1.5">Precip: ${formatPrecip(precip)}</div>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400 px-1">
+            <span class="flex items-center gap-1.5"><i data-lucide="history" class="w-3.5 h-3.5 text-amber-400"></i> Past 7 Days History</span>
+          </div>
+          <div class="drag-scroll-strip flex gap-2.5 overflow-x-auto custom-scrollbar pb-2">
+            ${cellsHtml}
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // DRAG-TO-SCROLL & INTENTIONAL CLICK BOUNCE / CLIPBOARD COPY
+    // =========================================================================
+    let isDraggingStrip = false;
+
+    function attachDragScrollListeners() {
+      const strips = document.querySelectorAll('.drag-scroll-strip');
+      strips.forEach((strip) => {
+        let isDown = false;
+        let startX = 0;
+        let scrollLeft = 0;
+
+        strip.addEventListener('mousedown', (e) => {
+          isDown = true;
+          isDraggingStrip = false;
+          startX = e.pageX - strip.offsetLeft;
+          scrollLeft = strip.scrollLeft;
+        });
+
+        strip.addEventListener('mouseleave', () => {
+          isDown = false;
+        });
+
+        strip.addEventListener('mouseup', () => {
+          isDown = false;
+          setTimeout(() => {
+            isDraggingStrip = false;
+          }, 50);
+        });
+
+        strip.addEventListener('mousemove', (e) => {
+          if (!isDown) return;
+          const x = e.pageX - strip.offsetLeft;
+          const walk = (x - startX) * 1.4;
+          if (Math.abs(x - startX) > 6) {
+            isDraggingStrip = true;
+            e.preventDefault();
+            strip.scrollLeft = scrollLeft - walk;
+          }
+        });
+      });
+    }
+
+    function handleCellClick(el, summaryText) {
+      if (isDraggingStrip) return;
+
+      el.classList.remove('animate-cell-bounce');
+      void el.offsetWidth;
+      el.classList.add('animate-cell-bounce');
+
+      copyToClipboard(summaryText);
+    }
+
+    function copyToClipboard(text) {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+        showToast(`Copied: ${text}`);
+      } catch (err) {
+        showToast('Unable to copy to clipboard');
+      }
+    }
+
+    function escapeAttr(str) {
+      return String(str).replace(/'/g, "\\'").replace(/"/g, '&quot;');
+    }
+
+    // =========================================================================
+    // TOAST NOTIFICATION
+    // =========================================================================
+    let toastTimer = null;
+
+    function showToast(message) {
+      let toast = document.getElementById('skystack-toast');
+      if (!toast) {
+        toast = document.createElement('div');
+        toast.id = 'skystack-toast';
+        toast.className =
+          'fixed bottom-4 right-4 z-50 max-w-sm bg-slate-900/95 border border-brand-500/40 text-slate-100 text-xs px-4 py-3 rounded-xl shadow-2xl backdrop-blur-md transition-all duration-300 opacity-0 translate-y-2 pointer-events-none flex items-center gap-2.5';
+        document.body.appendChild(toast);
+      }
+
+      toast.innerHTML = `<i data-lucide="clipboard-check" class="w-4 h-4 text-brand-400 flex-shrink-0"></i><span class="truncate">${message}</span>`;
+      if (window.lucide) lucide.createIcons();
+
+      requestAnimationFrame(() => {
+        toast.classList.remove('opacity-0', 'translate-y-2');
+        toast.classList.add('opacity-100', 'translate-y-0');
       });
 
-      lucide.createIcons();
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.remove('opacity-100', 'translate-y-0');
+        toast.classList.add('opacity-0', 'translate-y-2');
+      }, 2800);
     }
   </script>
 </body>
